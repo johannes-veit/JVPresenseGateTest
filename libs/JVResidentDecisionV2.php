@@ -13,6 +13,7 @@ final class JVResidentDecisionV2
     private const OUT_STABLE = 120;
     private const HISTORY_LIMIT = 96;
     private const CARINA_TOR_PAIR_MAX = 600;
+    private const CARINA_TOR_RETURN_GRACE = 300;
     private const CARINA_HOME_KEY = 'GEOFENCY:48903:45439:39169:45666';
     private const CARINA_INNER_KEY = 'GEOFENCY:48903:45439:17214:45666';
     private const CARINA_OUTER_KEY = 'GEOFENCY:48903:45439:59214:45666';
@@ -44,7 +45,7 @@ final class JVResidentDecisionV2
      * Same known iPhone/device, two verified local Boolean changes.
      * Existing actual HOME-zone OUT remains authoritative and unchanged.
      * Neither a vehicle, a push nor a motor command is evidence here.
-     * A later IN in either outer zone ends a fallback OUT, not confirms HOME.
+     * A later IN in either outer zone starts a possible return, not HOME.
      */
     public static function carinaZoneWithTor(array $home,array $inner,array $outer,int $now): array
     {
@@ -64,14 +65,17 @@ final class JVResidentDecisionV2
             &&$inner['at']>$home['at']&&$outer['at']>=$inner['at']
             &&$outer['at']-$inner['at']<=self::CARINA_TOR_PAIR_MAX) {
             return ['verified'=>true,'key'=>$home['key'],'inside'=>false,'at'=>$outer['at'],
-                'basis'=>'LOCAL_CARINA_TOR_ZONE_PAIR_OUT'];
+                'basis'=>'LOCAL_CARINA_TOR_ZONE_PAIR_OUT','homeAt'=>$home['at']];
         }
-        // Cancel only a fallback OUT on a new observed re-entry. Never turn
+        // Mark a possible re-entry; evaluate() handles bounded drive-by grace. Never turn
         // a real HOME-zone OUT into IN just because the larger zone is IN.
-        $inAt=max($inner['inside']===true?$inner['at']:0,$outer['inside']===true?$outer['at']:0);
+        $inTimes=[];
+        foreach([$inner,$outer] as $entry)
+            if($entry['inside']===true&&$entry['at']>$home['at'])$inTimes[]=$entry['at'];
+        $inAt=$inTimes!==[]?max($inTimes):0;
         if($inAt>$home['at']) {
             return ['verified'=>true,'key'=>$home['key'],'inside'=>true,'at'=>$inAt,
-                'basis'=>'LOCAL_CARINA_TOR_ZONE_IN'];
+                'basis'=>'LOCAL_CARINA_TOR_ZONE_IN','homeAt'=>$home['at'],'firstInAt'=>min($inTimes)];
         }
         return $home;
     }
@@ -86,8 +90,11 @@ final class JVResidentDecisionV2
             && is_bool($row['inside']??null) && self::validTime($row['at']??null,$now)
             && (($row['basis']??null)==='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'
                 || ($person==='carina'&&$row['key']===self::CARINA_HOME_KEY
+                    && self::validTime($row['homeAt']??null,$now)&&$row['homeAt']<$row['at']
                     && (($row['basis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT'&&$row['inside']===false
-                        || ($row['basis']??null)==='LOCAL_CARINA_TOR_ZONE_IN'&&$row['inside']===true)));
+                        || ($row['basis']??null)==='LOCAL_CARINA_TOR_ZONE_IN'&&$row['inside']===true
+                            &&self::validTime($row['firstInAt']??null,$now)
+                            &&$row['firstInAt']>$row['homeAt']&&$row['firstInAt']<=$row['at'])));
     }
 
     public static function evaluate(array $visu,array $wlan,array $work,array $zones,
@@ -117,6 +124,10 @@ final class JVResidentDecisionV2
                 $entry=['person'=>$h['person'],'at'=>$h['at'],'status'=>$h['status'],'reason'=>$h['reason']];
                 foreach(['evidenceAt','zoneReceiptAt','lastHomeMacAt'] as $k)
                     $entry[$k]=self::validTime($h[$k]??null,$now)?$h[$k]:null;
+                $entry['zoneEvidenceBasis']=in_array($h['zoneEvidenceBasis']??null,[
+                    'LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT','LOCAL_CARINA_TOR_ZONE_PAIR_OUT','LOCAL_CARINA_TOR_ZONE_IN'],true)
+                    ?$h['zoneEvidenceBasis']:null;
+                $entry['torDriveByGrace']=($h['torDriveByGrace']??false)===true;
                 $next['history'][]=$entry;
             }
         }
@@ -127,7 +138,8 @@ final class JVResidentDecisionV2
             $g=is_array($zones[$person]??null)?$zones[$person]:[];
             $old=$priorOK&&is_array($previous['people'][$person]??null)?$previous['people'][$person]:[];
             $state=['zoneKey'=>null,'zoneAt'=>null,'zoneInside'=>null,
-                'acceptedOutAt'=>null,'acceptedMacKey'=>null,'revokedOutAt'=>null,'status'=>'UNKNOWN','reason'=>'NO_CURRENT_EVIDENCE'];
+                'acceptedOutAt'=>null,'acceptedMacKey'=>null,'revokedOutAt'=>null,
+                'acceptedZoneBasis'=>null,'torInsideSince'=>null,'status'=>'UNKNOWN','reason'=>'NO_CURRENT_EVIDENCE'];
             // Keep the source watermark even through read failures; old OUT
             // may not be resurrected after a later IN, WLAN confirmation or clock rollback.
             if (is_string($old['zoneKey']??null)
@@ -142,6 +154,36 @@ final class JVResidentDecisionV2
                     &&preg_match('/^WLAN:[1-9][0-9]*:[1-9][0-9]*$/D',$old['acceptedMacKey'])===1)
                     $state['acceptedMacKey']=$old['acceptedMacKey'];
                 else $state['acceptedOutAt']=null;
+            }
+            // Return to the wider 450/550m area is not return home. Only an
+            // already corroborated pair OUT can get a short, bounded drive-by
+            // grace. A later real HOME-zone receipt or WLAN always wins.
+            $torGrace=false;$torSince=null;
+            if($person==='carina'&&($old['status']??null)==='AWAY'
+                &&($old['acceptedZoneBasis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT'
+                &&$state['acceptedOutAt']!==null&&$state['acceptedMacKey']!==null
+                &&self::validTime($state['acceptedOutAt'],$now)
+                &&self::validZone($g,$person,$now)&&$g['key']===$state['zoneKey']
+                &&self::validTime($g['homeAt']??null,$now)&&$g['homeAt']<$state['acceptedOutAt']
+                &&$g['at']>$state['acceptedOutAt']) {
+                $saved=$old['torInsideSince']??null;
+                if(!self::validTime($saved,$now)||$saved<=$state['acceptedOutAt'])$saved=null;
+                if($g['basis']==='LOCAL_CARINA_TOR_ZONE_IN') {
+                    $first=$g['firstInAt']>$state['acceptedOutAt']?$g['firstInAt']:$g['at'];
+                    $torSince=$saved===null?$first:min($saved,$first);
+                    $torGrace=$now-$torSince<self::CARINA_TOR_RETURN_GRACE;
+                } elseif($g['basis']==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT'&&$saved!==null
+                    &&$g['at']>=$saved&&$g['at']-$saved<self::CARINA_TOR_RETURN_GRACE
+                    &&$now-$g['at']<self::OUT_STABLE) {
+                    // A witnessed brief drive-through has ended. Keep the
+                    // established OUT only until the new pair stabilizes.
+                    $torSince=$saved;$torGrace=true;
+                }
+                if($torGrace) {
+                    $g=['verified'=>true,'key'=>$state['zoneKey'],'inside'=>false,
+                        'at'=>$state['acceptedOutAt'],'basis'=>'LOCAL_CARINA_TOR_ZONE_PAIR_OUT',
+                        'homeAt'=>$g['homeAt']];
+                }
             }
             $geoValid=self::validZone($g,$person,$now);
             if(is_int($old['zoneAt']??null)&&$old['zoneAt']>$now+5) $geoValid=false;
@@ -226,6 +268,8 @@ final class JVResidentDecisionV2
                 && $now-$outAt>=self::OUT_STABLE
                 && ($state['acceptedOutAt']===$outAt || $now-$outAt<=self::NEW_OUT_MAX_AGE)) {
                 $state['acceptedOutAt']=$outAt;$state['acceptedMacKey']=$w['sourceKey'];
+                $state['acceptedZoneBasis']=$g['basis'];
+                $state['torInsideSince']=$torGrace?$torSince:null;
                 $status='AWAY';$at=$outAt;$reason='PHONE_OUT_AND_HOME_WIFI_LOST';
             } elseif($outAt!==null && $now-$outAt>self::NEW_OUT_MAX_AGE) {
                 $reason='STALE_ZONE_NO_CURRENT_WIFI';
@@ -238,10 +282,15 @@ final class JVResidentDecisionV2
                     ?'STALE_ZONE_NO_CURRENT_WIFI':'SHARED_ZONE_IN_NOT_HOME_PROOF';
             }
             $state['status']=$status;$state['reason']=$reason;
+            $state['torDriveByGrace']=$status==='AWAY'&&$torGrace;
+            $state['zoneEvidenceBasis']=$geoValid?$g['basis']:null;
             $next['people'][$person]=$state;
-            if(($old['status']??null)!==$status || ($old['reason']??null)!==$reason) {
+            if(($old['status']??null)!==$status || ($old['reason']??null)!==$reason
+                ||($old['torDriveByGrace']??false)!==$state['torDriveByGrace']
+                ||($old['zoneEvidenceBasis']??null)!==$state['zoneEvidenceBasis']) {
                 $next['history'][]=['person'=>$person,'at'=>$now,'status'=>$status,'reason'=>$reason,
-                    'evidenceAt'=>$at,'zoneReceiptAt'=>$geoValid?$g['at']:null,'lastHomeMacAt'=>$macAt];
+                    'evidenceAt'=>$at,'zoneReceiptAt'=>$geoValid?$g['at']:null,'lastHomeMacAt'=>$macAt,
+                    'zoneEvidenceBasis'=>$state['zoneEvidenceBasis'],'torDriveByGrace'=>$state['torDriveByGrace']];
             }
             $d=is_array($departure['people'][$person]??null)?$departure['people'][$person]:[];
             $report['people'][$person]=[
@@ -250,6 +299,7 @@ final class JVResidentDecisionV2
                 'zoneReceiptAt'=>$geoValid?$g['at']:null,
                 'zoneInside'=>$geoValid?$g['inside']:null,'lastHomeMacAt'=>$macAt,
                 'zoneEvidenceBasis'=>$geoValid?$g['basis']:null,
+                'torDriveByGrace'=>$status==='AWAY'&&$torGrace,
                 'awayRetained'=>$status==='AWAY' && $now-$outAt>self::NEW_OUT_MAX_AGE,
                 // P03 is a house/work corridor, never a property-exit or person proof.
                 'anonymousP03Context'=>($departure['authority']??null)==='PHONE_DEPARTURE_CORRELATION_READ_ONLY'
@@ -310,6 +360,8 @@ final class JVResidentDecisionV2
                 $reason='Vermutet · 450/550-m-Zonen OUT + Heim-WLAN weg';
             if($status==='AWAY'&&($p['awayRetained']??false)===true)
                 $reason='Vermutet · letzter OUT, keine Rückkehr erkannt';
+            if($status==='AWAY'&&($p['torDriveByGrace']??false)===true)
+                $reason='Vermutet · Torzone betreten, Heimkehr noch nicht bestätigt';
             $out['people'][$person]=['name'=>$name,'status'=>$label,'style'=>$style,
                 'reason'=>$reason,'at'=>$status==='UNKNOWN'?null:$at,
                 'eventOnlyLastWifiNotCurrentProof'=>false,

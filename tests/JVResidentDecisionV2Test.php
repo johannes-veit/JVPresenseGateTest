@@ -163,13 +163,48 @@ v2assert(v2Status($x,'carina')==='AWAY'&&$x['people']['carina']['awayRetained'],
 [$x]=v2Run($passMac,[],['carina'=>$pair],[],$long);
 v2assert(v2Status($x,'carina')==='UNKNOWN','old tor pair is not reactivated on new installation');
 $in=JVResidentDecisionV2::carinaZoneWithTor($homeC,$inner,v2Tor(59214,true,$long,$long),$long);
-[$x,$prior,$v]=v2Run($passMac,[],['carina'=>$in],$prior,$long,$v);
-v2assert(v2Status($x,'carina')==='UNKNOWN'&&$in['basis']==='LOCAL_CARINA_TOR_ZONE_IN','outer re-entry invalidates fallback OUT, not HOME');
-[$x]=v2Run($passMac,[],['carina'=>$pair],$prior,$long+10,$v);
-v2assert(v2Status($x,'carina')==='UNKNOWN','replayed fallback OUT stays revoked after IN');
+[$x,$returnPrior,$returnVisu]=v2Run($passMac,[],['carina'=>$in],$prior,$long,$v);
+v2assert(v2Status($x,'carina')==='AWAY'&&$x['people']['carina']['torDriveByGrace'],
+    'wide-zone reentry alone starts bounded grace, not HOME');
 $wifireturn=$passMac;$wifireturn['carina']=v2Mac('carina',true,$long+1,$long+2);
-[$x]=v2Run($wifireturn,[],['carina'=>$in],$prior,$long+2,$v);
-v2assert(v2Status($x,'carina')==='HOME','genuine new HOME wifi confirms return');
+[$x]=v2Run($wifireturn,[],['carina'=>$in],$returnPrior,$long+2,$returnVisu);
+v2assert(v2Status($x,'carina')==='HOME','genuine new HOME wifi confirms return immediately despite grace');
+[$x,$returnPrior,$returnVisu]=v2Run($passMac,[],['carina'=>$in],$returnPrior,$long+301,$returnVisu);
+v2assert(v2Status($x,'carina')==='UNKNOWN','prolonged reentry without HOME wifi ends grace, not HOME');
+[$x]=v2Run($passMac,[],['carina'=>$pair],$returnPrior,$long+310,$returnVisu);
+v2assert(v2Status($x,'carina')==='UNKNOWN','replayed fallback OUT stays revoked after IN');
+
+// Realistic pass-through: established OUT, two IN flags in same second,
+// inner and outer OUT again 91 seconds later. Never infer a return home.
+$B=$P+1800;
+[$x,$driveState,$driveVisu]=v2Run($passMac,[],['carina'=>$pair],[], $P+180);
+v2assert(v2Status($x,'carina')==='AWAY','pass-through initial away');
+$driveIn=JVResidentDecisionV2::carinaZoneWithTor($homeC,
+    v2Tor(17214,true,$B,$B),v2Tor(59214,true,$B,$B),$B);
+[$x,$driveState,$driveVisu]=v2Run($passMac,[],['carina'=>$driveIn],$driveState,$B,$driveVisu);
+v2assert(v2Status($x,'carina')==='AWAY'&&$x['people']['carina']['torDriveByGrace'],'brief drive-through does not erase away');
+$driveOut=JVResidentDecisionV2::carinaZoneWithTor($homeC,
+    v2Tor(17214,false,$B+91,$B+91),v2Tor(59214,false,$B+91,$B+91),$B+91);
+[$x,$driveState,$driveVisu]=v2Run($passMac,[],['carina'=>$driveOut],$driveState,$B+91,$driveVisu);
+v2assert(v2Status($x,'carina')==='AWAY','paired reexit retains independently accepted away during stabilization');
+[$x,$driveState,$driveVisu]=v2Run($passMac,[],['carina'=>$driveOut],$driveState,$B+211,$driveVisu);
+v2assert(v2Status($x,'carina')==='AWAY'&&!$x['people']['carina']['torDriveByGrace']
+    &&$x['people']['carina']['zoneReceiptAt']===$B+91,'new pair accepted without transient unknown');
+
+// A second inner IN must not extend the five-minute return-grace timer.
+[$x,$stay,$vv]=v2Run($passMac,[],['carina'=>$pair],[],$P+180);
+$first=JVResidentDecisionV2::carinaZoneWithTor($homeC,$inner,v2Tor(59214,true,$B,$B),$B);
+[$x,$stay,$vv]=v2Run($passMac,[],['carina'=>$first],$stay,$B,$vv);
+$second=JVResidentDecisionV2::carinaZoneWithTor($homeC,v2Tor(17214,true,$B+290,$B+290),
+    v2Tor(59214,true,$B,$B+290),$B+290);
+[$x,$stay,$vv]=v2Run($passMac,[],['carina'=>$second],$stay,$B+290,$vv);
+v2assert(v2Status($x,'carina')==='AWAY','later inner IN does not cut short original grace');
+[$x]=v2Run($passMac,[],['carina'=>$second],$stay,$B+301,$vv);
+v2assert(v2Status($x,'carina')==='UNKNOWN','later inner IN does not extend original grace');
+// Actual new primary HOME IN defeats even outstanding drive-by grace.
+$freshHome=v2Zone('carina',true,$B+30,$B+30);
+[$x]=v2Run($passMac,[],['carina'=>$freshHome],$stay,$B+30,$vv);
+v2assert(v2Status($x,'carina')==='UNKNOWN','actual primary HOME IN is not held as away');
 $simultaneous=JVResidentDecisionV2::carinaZoneWithTor($homeC,v2Tor(17214,false,$P-35,$P),$outer,$P);
 v2assert($simultaneous['inside']===false,'same-second batched exits accepted');
 foreach([
