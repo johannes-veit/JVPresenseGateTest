@@ -62,6 +62,7 @@ require_once dirname(__DIR__).'/libs/JVCombinedPresenceBoolean.php';
 require_once dirname(__DIR__).'/libs/JVCompanyWiFiEvidence.php';
 require_once dirname(__DIR__).'/libs/JVCarinaLastWifiEventDisplay.php';
 require_once dirname(__DIR__).'/libs/JVResidentDecisionV2.php';
+require_once dirname(__DIR__).'/libs/JVJohannesGpsDepartureV2.php';
 require_once dirname(__DIR__).'/libs/JVTemporalPresenceCrossCheck.php';
 
 /**
@@ -170,6 +171,7 @@ class JVPresenceIdentityShadow extends IPSModule
         // One independent bounded display journal. No new variables, timers
         // or modifications to the fifteen existing proof checkpoints.
         $this->RegisterAttributeString('ResidentDecisionV2','{}');
+        $this->RegisterAttributeString('ResidentGpsV2','{}');
         // Attributes persist across Symcon / module restarts; buffers DO NOT.
         // Never add hidden Status variables for storage.
         foreach(self::STORED_STATE_NAMES as $name)
@@ -1877,6 +1879,48 @@ class JVPresenceIdentityShadow extends IPSModule
     }
 
     /**
+     * Existing installation's read-only GPS sources. No script execution,
+     * configuration change, IP/coordinates in the report, or gate action.
+     */
+    private function readJohannesGpsDeparture(array $wlan,array $work,array $egi,int $now):array
+    {
+        $raw='';$status='';
+        try {
+            if(IPS_VariableExists(23660)&&IPS_VariableExists(18696)
+                &&IPS_ScriptExists(25009)&&IPS_ScriptExists(30894)){
+                $a=IPS_GetVariable(23660);$b=IPS_GetVariable(18696);
+                if(($a['VariableType']??null)===3&&($b['VariableType']??null)===3){
+                    $r=GetValue(23660);$s=GetValue(18696);
+                    $after=IPS_GetVariable(23660);
+                    if(is_string($r)&&is_string($s)
+                        &&($a['VariableUpdated']??null)===($after['VariableUpdated']??null)
+                        &&($after['VariableType']??null)===3){$raw=$r;$status=$s;}
+                }
+            }
+        }catch(Throwable $ignored){}
+        $w=$wlan['people']['johannes']??[];$v=$work['people']['johannes']??[];
+        $positive=0;
+        if(($wlan['authority']??null)==='EXISTING_WLAN_MAC_HINTS_READ_ONLY'
+            &&($wlan['enabled']??false)===true
+            &&($w['validatedExistingVariablePair']??false)===true
+            &&($w['sourceKey']??null)==='WLAN:19980:26497'
+            &&is_int($w['lastMacContactAt']??null))$positive=max($positive,$w['lastMacContactAt']);
+        if(($work['authority']??null)==='PHONE_CURRENT_SSID_READ_ONLY_WORK_CONTEXT'
+            &&($work['enabled']??false)===true&&($v['sourceVerified']??false)===true
+            &&(($v['homeSsidRecent']??false)===true||($v['workRecent']??false)===true)
+            &&is_int($v['sourceUpdatedAt']??null))$positive=max($positive,$v['sourceUpdatedAt']);
+        $homeIn=($egi['verified']??false)===true&&($egi['inside']??null)===true
+            &&is_int($egi['at']??null)?$egi['at']:null;
+        $old=json_decode($this->ReadAttributeString('ResidentGpsV2'),true);
+        $gps=JVJohannesGpsDepartureV2::evaluate($raw,$status,is_array($old)?$old:[],$now,
+            $positive>0?$positive:null,$homeIn);
+        $encoded=json_encode($gps['next'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        if(is_string($encoded)&&$encoded!==$this->ReadAttributeString('ResidentGpsV2'))
+            $this->WriteAttributeString('ResidentGpsV2',$encoded);
+        return ['receipt'=>$gps['receipt'],'report'=>$gps['report']];
+    }
+
+    /**
      * ONLY existing phone-specific CURRENT SSID string variables.
      * Do not mistake an AP/SSID nearby for a phone connected to that SSID,
      * or a Shelly device WifiSSID as either resident's handset.
@@ -2756,9 +2800,11 @@ class JVPresenceIdentityShadow extends IPSModule
         // house/alarm/route proof flags. Only the existing display outputs use V2.
         $decisionNow=time();
         $decisionPrior=json_decode($this->ReadAttributeString('ResidentDecisionV2'),true);
+        $johannesZone=$this->readResidentZoneReceipt('johannes',$decisionNow);
+        $johannesGPS=$this->readJohannesGpsDeparture($tileWlan,$tileWork,$johannesZone,$decisionNow);
         $decisionV2=JVResidentDecisionV2::evaluate(
             $tileResident['report'],$tileWlan,$tileWork,[
-                'johannes'=>$this->readResidentZoneReceipt('johannes',$decisionNow),
+                'johannes'=>JVResidentDecisionV2::johannesZoneWithGps($johannesZone,$johannesGPS['receipt'],$decisionNow),
                 'carina'=>$this->readCarinaResidentZone($decisionNow)
             ],is_array($decisionPrior)?$decisionPrior:[],$decisionNow,$departureHint
         );
@@ -2766,6 +2812,7 @@ class JVPresenceIdentityShadow extends IPSModule
         if(is_string($decisionNext)
             &&$this->ReadAttributeString('ResidentDecisionV2')!==$decisionNext)
             $this->WriteAttributeString('ResidentDecisionV2',$decisionNext);
+        $decisionV2['report']['johannesGps']=$johannesGPS['report'];
         $tileData['residentDecisionV2']=$decisionV2['report'];
         // The existing ~HTMLBox variable now shows only the two compact
         // read-only resident rows; detailed evidence stays in TestReport.

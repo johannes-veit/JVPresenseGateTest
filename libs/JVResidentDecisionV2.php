@@ -80,15 +80,41 @@ final class JVResidentDecisionV2
         return $home;
     }
 
+    /**
+     * The same logical phone key covers the two fixed Johannes sources.
+     * Each actual EGI receipt retains its meaning; GPS OUT is only a
+     * geographically qualified alternative. A newer IN always wins ties.
+     */
+    public static function johannesZoneWithGps(array $egi,array $gps,int $now):array
+    {
+        $key='JPHONE:35965:50000:41869:28055';
+        $base=[];
+        if(self::validZone($egi,'johannes',$now)&&($egi['key']??null)==='EGI:35965:50000:41869:28055'
+            &&($egi['basis']??null)==='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'){
+            $base=$egi;$base['key']=$key;
+        }
+        if(!self::validZone($gps,'johannes',$now)||($gps['key']??null)!==$key
+            ||($gps['gpsKey']??null)!=='JGPS:25009:23660:30894:18696')return $base;
+        if($base===[]||$gps['at']>$base['at'])return $gps;
+        if($gps['at']===$base['at']&&$base['inside']!==$gps['inside'])
+            return $base['inside']===true?$base:$gps;
+        return $base;
+    }
+
     private static function validZone(array $row,string $person,int $now): bool
     {
         $prefix=$person==='johannes'?'EGI:':'GEOFENCY:';
         return ($row['verified']??false)===true
             && is_string($row['key']??null)
-            && str_starts_with($row['key'],$prefix)
-            && preg_match('/^(EGI|GEOFENCY):(?:[1-9][0-9]*:){3}[1-9][0-9]*$/D',$row['key'])===1
+            && (str_starts_with($row['key'],$prefix)
+                ||($person==='johannes'&&$row['key']==='JPHONE:35965:50000:41869:28055'))
+            && preg_match('/^(EGI|GEOFENCY|JPHONE):(?:[1-9][0-9]*:){3}[1-9][0-9]*$/D',$row['key'])===1
             && is_bool($row['inside']??null) && self::validTime($row['at']??null,$now)
             && (($row['basis']??null)==='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'
+                || ($person==='johannes'&&$row['key']==='JPHONE:35965:50000:41869:28055'
+                    &&($row['gpsKey']??null)==='JGPS:25009:23660:30894:18696'
+                    && (($row['basis']??null)==='LOCAL_JOHANNES_GPS_OUT'&&$row['inside']===false
+                        ||($row['basis']??null)==='LOCAL_JOHANNES_GPS_RETURN_UNCONFIRMED'&&$row['inside']===true))
                 || ($person==='carina'&&$row['key']===self::CARINA_HOME_KEY
                     && self::validTime($row['homeAt']??null,$now)&&$row['homeAt']<$row['at']
                     && (($row['basis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT'&&$row['inside']===false
@@ -103,7 +129,7 @@ final class JVResidentDecisionV2
         $report=['schema'=>1,'authority'=>'RESIDENT_DECISION_V2_DISPLAY_ONLY','evaluatedAt'=>$now,
             'people'=>[],'history'=>[],'mayArmAlarm'=>false,'mayChangeOtherModules'=>false,
             'mayCertifyHouseEmpty'=>false,'mayCertifyPersonLocation'=>false,
-            'vehicleIntegration'=>'UNQUALIFIED_NO_DIRECTIONAL_VEHICLE_SOURCE'];
+            'vehicleIntegration'=>'JOHANNES_LOCAL_PHONE_GPS_CONTEXT_ONLY_NO_VEHICLE_OR_PERSON_CERTIFICATION'];
         $next=['schema'=>1,'people'=>[],'history'=>[]];
         $visuOK=($visu['schema']??null)===1
             && ($visu['authority']??null)==='RESIDENT_PHONE_VISU_HINTS_READ_ONLY';
@@ -125,7 +151,8 @@ final class JVResidentDecisionV2
                 foreach(['evidenceAt','zoneReceiptAt','lastHomeMacAt'] as $k)
                     $entry[$k]=self::validTime($h[$k]??null,$now)?$h[$k]:null;
                 $entry['zoneEvidenceBasis']=in_array($h['zoneEvidenceBasis']??null,[
-                    'LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT','LOCAL_CARINA_TOR_ZONE_PAIR_OUT','LOCAL_CARINA_TOR_ZONE_IN'],true)
+                    'LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT','LOCAL_CARINA_TOR_ZONE_PAIR_OUT','LOCAL_CARINA_TOR_ZONE_IN',
+                    'LOCAL_JOHANNES_GPS_OUT','LOCAL_JOHANNES_GPS_RETURN_UNCONFIRMED'],true)
                     ?$h['zoneEvidenceBasis']:null;
                 $entry['torDriveByGrace']=($h['torDriveByGrace']??false)===true;
                 $next['history'][]=$entry;
@@ -358,6 +385,8 @@ final class JVResidentDecisionV2
                 $reason=$unknownReasons[$p['reason']];
             if($status==='AWAY'&&($p['zoneEvidenceBasis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT')
                 $reason='Vermutet · 450/550-m-Zonen OUT + Heim-WLAN weg';
+            if($status==='AWAY'&&($p['zoneEvidenceBasis']??null)==='LOCAL_JOHANNES_GPS_OUT')
+                $reason='Vermutet · GPS-Abfahrt + Heim-WLAN weg';
             if($status==='AWAY'&&($p['awayRetained']??false)===true)
                 $reason='Vermutet · letzter OUT, keine Rückkehr erkannt';
             if($status==='AWAY'&&($p['torDriveByGrace']??false)===true)

@@ -68,7 +68,13 @@ final class JVResidentEveningHandoff
         $compactV2=$v2!==null?JVResidentDecisionV2::compact($v2,$now):null;
         if($v2!==null) {
             $add('BEWOHNER V2: getrennte Anzeigeentscheidung; keine Alarmfreigabe.');
-            $add('V2 FAHRZEUG: Quelle noch nicht qualifiziert; P03 bleibt anonym.');
+            $add('V2 FAHRZEUG: GPS nur Handy-Indiz; kein Fahrer-/Personenbeweis, P03 bleibt anonym.');
+            $jg=$v2['johannesGps']??[];
+            if(is_array($jg)&&($jg['authority']??null)==='JOHANNES_GPS_DEPARTURE_DISPLAY_ONLY'){
+                $add('V2 JOHANNES GPS: '.self::code($jg['status']??'SOURCE_UNAVAILABLE')
+                    .' | Referenz qualifiziert: '.self::yes(($jg['referenceQualified']??false)===true)
+                    .' | OUT: '.self::date($jg['outAt']??null).' | letzter Empfang: '.self::date($jg['lastReceiptAt']??null));
+            }
             $add('V2 JOURNAL: '.count(is_array($v2['history']??null)?$v2['history']:[]).' Zustands-/Grundwechsel (max. 96).');
             foreach(array_slice(is_array($v2['history']??null)?$v2['history']:[],-4) as $entry)
                 $add('V2 JOURNAL: '.self::code($entry['person']??'').' '
@@ -111,6 +117,7 @@ final class JVResidentEveningHandoff
                 $add('V2 '.$label.' ZONENQUELLE: '
                     .self::yes(($v2['people'][$person]['zoneSourceVerified']??false)===true)
                     .' | lokale Zonenänderung: '.self::date($v2['people'][$person]['zoneReceiptAt']??null)
+                    .' | Basis: '.self::code($v2['people'][$person]['zoneEvidenceBasis']??'UNBEKANNT')
                     .' | Ereignis <=6h: '.self::yes(($v2['people'][$person]['zoneReceiptFresh']??false)===true));
             }
             $wState=self::code($w['state']??'SOURCE_NOT_VERIFIED');

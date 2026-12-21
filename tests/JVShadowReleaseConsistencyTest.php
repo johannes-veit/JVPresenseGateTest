@@ -34,6 +34,7 @@ foreach([
     'JVResidentSourceCommissioning',
     'JVCarinaLastWifiEventDisplay',
     'JVResidentDecisionV2',
+    'JVJohannesGpsDepartureV2',
     'JVHouseholdAwayIndicator',
     'JVPersonalSSIDDeliveryLedger',
     'JVShadowUpgradePreflight',
