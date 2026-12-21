@@ -64,6 +64,8 @@ final class JVShadowReportBudget
         }
         $priority=[
             '--- Johannes ---','--- Carina ---','--- KAMERAS / LCN / ROUTE ---',
+            'BEWOHNER V2:', 'V2 FAHRZEUG:', 'V2 JOURNAL:', 'V2 Johannes ZONENQUELLE:',
+            'V2 Carina ZONENQUELLE:', 'KACHEL:',
             // Fresh commissioning defects must survive truncation ahead of
             // historical room patterns. Preserve the lines verbatim.
             'BETRIEB SSID Johannes:', 'BETRIEB SSID Carina:',

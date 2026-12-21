@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/JVShadowReportBudget.php';
 require_once __DIR__.'/JVP03HistoricalWindowDigest.php';
+require_once __DIR__.'/JVResidentDecisionV2.php';
 
 /**
  * One pasteable, human-readable evidence handoff, always regenerated from
@@ -55,13 +56,32 @@ final class JVResidentEveningHandoff
             $lines[]=mb_substr(str_replace(["\r","\n"],' ',$value),0,230,'UTF-8');
         };
         $add('=== TESTBERICHT AN CHATGPT – ANWESENHEIT ===');
-        $add('Schema 1 | SHADOW v0.8.125 Build 206 | Symcon #32969');
+        $add('Schema 1 | SHADOW v0.9.0 Build 207 | Symcon #32969');
         $add('Messzeit: '.self::date($now).' (Europe/Berlin)');
         $add('Modul: '.($enabled?'SHADOW AKTIV (nur lesen)':'SHADOW DEAKTIVIERT'));
         $add('Einmaliger IST-Zustand, kein Verlauf mehrerer Statuswechsel.');
         $add('WICHTIG: Smartphones != gesicherte Person; fehlende Signale != Abwesenheit.');
         $add('');
 
+        $v2=($validTile&&is_array($tile['residentDecisionV2']??null))
+            ?$tile['residentDecisionV2']:null;
+        $compactV2=$v2!==null?JVResidentDecisionV2::compact($v2,$now):null;
+        if($v2!==null) {
+            $add('BEWOHNER V2: getrennte Anzeigeentscheidung; keine Alarmfreigabe.');
+            $add('V2 FAHRZEUG: GPS nur Handy-Indiz; kein Fahrer-/Personenbeweis, P03 bleibt anonym.');
+            $jg=$v2['johannesGps']??[];
+            if(is_array($jg)&&($jg['authority']??null)==='JOHANNES_GPS_DEPARTURE_DISPLAY_ONLY'){
+                $add('V2 JOHANNES GPS: '.self::code($jg['status']??'SOURCE_UNAVAILABLE')
+                    .' | Referenz qualifiziert: '.self::yes(($jg['referenceQualified']??false)===true)
+                    .' | OUT: '.self::date($jg['outAt']??null).' | letzter Empfang: '.self::date($jg['lastReceiptAt']??null));
+            }
+            $add('V2 JOURNAL: '.count(is_array($v2['history']??null)?$v2['history']:[]).' Zustands-/Grundwechsel (max. 96).');
+            foreach(array_slice(is_array($v2['history']??null)?$v2['history']:[],-4) as $entry)
+                $add('V2 JOURNAL: '.self::code($entry['person']??'').' '
+                    .self::date($entry['at']??null).' '.self::code($entry['status']??'')
+                    .' '.self::code($entry['reason']??'').' | HOME-MAC '
+                    .self::date($entry['lastHomeMacAt']??null).' | Zone '.self::date($entry['zoneReceiptAt']??null));
+        }
         $needs=[];
         foreach(['johannes'=>'Johannes','carina'=>'Carina'] as $person=>$label){
             $t=$validTile&&is_array($tile['people'][$person]??null)
@@ -86,10 +106,19 @@ final class JVResidentEveningHandoff
             $iosHold=in_array(($iosEvent['status']??null),[
                 'LAST_WIFI_EVENT_HOME','LAST_WIFI_EVENT_WORK'
             ],true);
-            if($iosHold){
+            if($iosHold&&$compactV2===null){
                 $summary=$iosEvent['status']==='LAST_WIFI_EVENT_HOME'
                     ?'ZUHAUSE (letzte iPhone-SSID, kein Live-Beweis)'
                     :'FIRMA (letzte iPhone-SSID, kein Live-Beweis)';
+            }
+            if($compactV2!==null){
+                $summary=self::code($compactV2['people'][$person]['status']??'Unklar');
+                $decision=self::code($v2['people'][$person]['reason']??'NO_CURRENT_EVIDENCE');
+                $add('V2 '.$label.' ZONENQUELLE: '
+                    .self::yes(($v2['people'][$person]['zoneSourceVerified']??false)===true)
+                    .' | lokale Zonenänderung: '.self::date($v2['people'][$person]['zoneReceiptAt']??null)
+                    .' | Basis: '.self::code($v2['people'][$person]['zoneEvidenceBasis']??'UNBEKANNT')
+                    .' | Ereignis <=6h: '.self::yes(($v2['people'][$person]['zoneReceiptFresh']??false)===true));
             }
             $wState=self::code($w['state']??'SOURCE_NOT_VERIFIED');
             $wBool=is_bool($w['wlanBoolean']??null)

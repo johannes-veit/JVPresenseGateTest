@@ -61,6 +61,8 @@ require_once dirname(__DIR__).'/libs/JVCombinedPresenceEvidence.php';
 require_once dirname(__DIR__).'/libs/JVCombinedPresenceBoolean.php';
 require_once dirname(__DIR__).'/libs/JVCompanyWiFiEvidence.php';
 require_once dirname(__DIR__).'/libs/JVCarinaLastWifiEventDisplay.php';
+require_once dirname(__DIR__).'/libs/JVResidentDecisionV2.php';
+require_once dirname(__DIR__).'/libs/JVJohannesGpsDepartureV2.php';
 require_once dirname(__DIR__).'/libs/JVTemporalPresenceCrossCheck.php';
 
 /**
@@ -166,6 +168,10 @@ class JVPresenceIdentityShadow extends IPSModule
         $this->RegisterAttributeString('PersonalSSIDSubscriptions','[]');
         $this->RegisterAttributeString('AutoPhoneSSIDInventory','{}');
         $this->RegisterAttributeString('ResidentRootVisuSetup','{}');
+        // One independent bounded display journal. No new variables, timers
+        // or modifications to the fifteen existing proof checkpoints.
+        $this->RegisterAttributeString('ResidentDecisionV2','{}');
+        $this->RegisterAttributeString('ResidentGpsV2','{}');
         // Attributes persist across Symcon / module restarts; buffers DO NOT.
         // Never add hidden Status variables for storage.
         foreach(self::STORED_STATE_NAMES as $name)
@@ -1775,6 +1781,146 @@ class JVPresenceIdentityShadow extends IPSModule
 
 
     /**
+     * Independent display-only zone receipt. The shared app Timestamp is
+     * deliberately NOT borrowed from another zone. Only local Boolean
+     * VariableChanged proves when this particular flag changed in Symcon.
+     * This is a receipt timestamp, not an app/GPS fix or certified person.
+     * The old strict geofence readers and safety engine stay unchanged.
+     */
+    private function readResidentZoneReceipt(string $person,int $now):array
+    {
+        try {
+            if($person==='johannes'){
+                $root=$this->ReadPropertyInteger('JohannesEgiInstanceID');
+                $device=$this->ReadPropertyInteger('JohannesEgiDeviceID');
+                $zone=$this->ReadPropertyInteger('JohannesEgiZoneVariableID');
+                $timestamp=$this->ReadPropertyInteger('JohannesEgiTimestampID');
+                $name=$this->ReadPropertyString('JohannesEgiZoneName');
+                // Egi module GUID was never qualified in the original
+                // installation. Do not silently trust a new root/device.
+                if([$root,$device,$zone,$timestamp]!==[35965,50000,41869,28055])return [];
+                $prefix='EGI';
+            }elseif($person==='carina'){
+                $root=$this->ReadPropertyInteger('CarinaGeofencyInstanceID');
+                $device=$this->ReadPropertyInteger('CarinaGeofencyDeviceID');
+                $zone=$this->ReadPropertyInteger('CarinaGeofencyZoneVarID');
+                $timestamp=$this->ReadPropertyInteger('CarinaGeofencyTimestampID');
+                $name=$this->ReadPropertyString('CarinaGeofencyZoneName');
+                if($root===48903&&$device===0&&$zone===0&&$timestamp===0&&$name==='Zuhause'){
+                    $device=45439;$zone=39169;$timestamp=45666;
+                }
+                $info=IPS_GetInstance($root);
+                if(strcasecmp((string)($info['ModuleInfo']['ModuleID']??''),
+                    JVCarinaGeofencyHints::GEOFENCY_GUID)!==0)return [];
+                $prefix='GEOFENCY';
+            }else return [];
+            if(min($root,$device,$zone,$timestamp)<=0
+                ||count(array_unique([$root,$device,$zone,$timestamp]))!==4
+                ||$name!=='Zuhause'
+                ||!IPS_VariableExists($zone)||!IPS_VariableExists($timestamp)
+                ||(int)(IPS_GetObject($device)['ParentID']??0)!==$root
+                ||(int)(IPS_GetObject($zone)['ParentID']??0)!==$device
+                ||(int)(IPS_GetObject($timestamp)['ParentID']??0)!==$device
+                ||IPS_GetName($zone)!==$name||IPS_GetName($timestamp)!=='Timestamp')return [];
+            $z=IPS_GetVariable($zone);$t=IPS_GetVariable($timestamp);
+            $changed=$z['VariableChanged']??null;$updated=$z['VariableUpdated']??null;
+            if(($z['VariableType']??null)!==0||($t['VariableType']??null)!==1
+                ||!is_int($changed)||!is_int($updated)||$changed<=0
+                ||$changed>$updated||$updated>$now+5)return [];
+            $inside=GetValue($zone);
+            $after=IPS_GetVariable($zone);
+            if(($after['VariableChanged']??null)!==$changed
+                ||($after['VariableUpdated']??null)!==$updated
+                ||($after['VariableType']??null)!==0)return [];
+            return JVResidentDecisionV2::zoneReceipt([
+                'verified'=>true,'key'=>$prefix.':'.$root.':'.$device.':'.$zone.':'.$timestamp,
+                'inside'=>$inside,'changedAt'=>$changed,'updatedAt'=>$updated
+            ],$now);
+        }catch(Throwable $ignored){return [];}
+    }
+
+    /**
+     * The additional 450/550m Geofency flags are fixed, previously inspected
+     * children of Carina's existing validated Geofency device. Read only.
+     */
+    private function readCarinaTorZoneReceipt(int $zone,string $name,int $now):array
+    {
+        try {
+            if(!in_array([$zone,$name],[[17214,'Tore 300m'],[59214,'Tore 500m']],true)
+                ||!IPS_VariableExists($zone)||IPS_GetName($zone)!==$name
+                ||(int)(IPS_GetObject($zone)['ParentID']??0)!==45439)return [];
+            $z=IPS_GetVariable($zone);
+            $inside=GetValue($zone);
+            $after=IPS_GetVariable($zone);
+            if(($z['VariableType']??null)!==0||($after['VariableType']??null)!==0
+                ||($z['VariableChanged']??null)!==($after['VariableChanged']??null)
+                ||($z['VariableUpdated']??null)!==($after['VariableUpdated']??null))return [];
+            return JVResidentDecisionV2::zoneReceipt([
+                'verified'=>true,'key'=>'GEOFENCY:48903:45439:'.$zone.':45666',
+                'inside'=>$inside,'changedAt'=>$z['VariableChanged']??null,
+                'updatedAt'=>$z['VariableUpdated']??null
+            ],$now);
+        }catch(Throwable $ignored){return [];}
+    }
+
+    private function readCarinaResidentZone(int $now):array
+    {
+        $home=$this->readResidentZoneReceipt('carina',$now);
+        if(($home['key']??null)!=='GEOFENCY:48903:45439:39169:45666'
+            ||($home['inside']??null)!==true)return $home;
+        $inner=$this->readCarinaTorZoneReceipt(17214,'Tore 300m',$now);
+        $outer=$this->readCarinaTorZoneReceipt(59214,'Tore 500m',$now);
+        // Reject inconsistent multi-variable snapshots; primary source remains
+        // available, and V2's watermark prevents old OUT resurrection.
+        if($inner!==$this->readCarinaTorZoneReceipt(17214,'Tore 300m',$now)
+            ||$outer!==$this->readCarinaTorZoneReceipt(59214,'Tore 500m',$now)
+            ||$home!==$this->readResidentZoneReceipt('carina',$now))return [];
+        return JVResidentDecisionV2::carinaZoneWithTor($home,$inner,$outer,$now);
+    }
+
+    /**
+     * Existing installation's read-only GPS sources. No script execution,
+     * configuration change, IP/coordinates in the report, or gate action.
+     */
+    private function readJohannesGpsDeparture(array $wlan,array $work,array $egi,int $now):array
+    {
+        $raw='';$status='';
+        try {
+            if(IPS_VariableExists(23660)&&IPS_VariableExists(18696)
+                &&IPS_ScriptExists(25009)&&IPS_ScriptExists(30894)){
+                $a=IPS_GetVariable(23660);$b=IPS_GetVariable(18696);
+                if(($a['VariableType']??null)===3&&($b['VariableType']??null)===3){
+                    $r=GetValue(23660);$s=GetValue(18696);
+                    $after=IPS_GetVariable(23660);
+                    if(is_string($r)&&is_string($s)
+                        &&($a['VariableUpdated']??null)===($after['VariableUpdated']??null)
+                        &&($after['VariableType']??null)===3){$raw=$r;$status=$s;}
+                }
+            }
+        }catch(Throwable $ignored){}
+        $w=$wlan['people']['johannes']??[];$v=$work['people']['johannes']??[];
+        $positive=0;
+        if(($wlan['authority']??null)==='EXISTING_WLAN_MAC_HINTS_READ_ONLY'
+            &&($wlan['enabled']??false)===true
+            &&($w['validatedExistingVariablePair']??false)===true
+            &&($w['sourceKey']??null)==='WLAN:19980:26497'
+            &&is_int($w['lastMacContactAt']??null))$positive=max($positive,$w['lastMacContactAt']);
+        if(($work['authority']??null)==='PHONE_CURRENT_SSID_READ_ONLY_WORK_CONTEXT'
+            &&($work['enabled']??false)===true&&($v['sourceVerified']??false)===true
+            &&(($v['homeSsidRecent']??false)===true||($v['workRecent']??false)===true)
+            &&is_int($v['sourceUpdatedAt']??null))$positive=max($positive,$v['sourceUpdatedAt']);
+        $homeIn=($egi['verified']??false)===true&&($egi['inside']??null)===true
+            &&is_int($egi['at']??null)?$egi['at']:null;
+        $old=json_decode($this->ReadAttributeString('ResidentGpsV2'),true);
+        $gps=JVJohannesGpsDepartureV2::evaluate($raw,$status,is_array($old)?$old:[],$now,
+            $positive>0?$positive:null,$homeIn);
+        $encoded=json_encode($gps['next'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        if(is_string($encoded)&&$encoded!==$this->ReadAttributeString('ResidentGpsV2'))
+            $this->WriteAttributeString('ResidentGpsV2',$encoded);
+        return ['receipt'=>$gps['receipt'],'report'=>$gps['report']];
+    }
+
+    /**
      * ONLY existing phone-specific CURRENT SSID string variables.
      * Do not mistake an AP/SSID nearby for a phone connected to that SSID,
      * or a Shelly device WifiSSID as either resident's handset.
@@ -2650,6 +2796,24 @@ class JVPresenceIdentityShadow extends IPSModule
         );
         $tileData['householdAwayIndicator']=$householdAway['report'];
         $tileData['carinaLastWifiEvent']=$carinaWifiEvent;
+        // Final resident decisions are isolated from all previously computed
+        // house/alarm/route proof flags. Only the existing display outputs use V2.
+        $decisionNow=time();
+        $decisionPrior=json_decode($this->ReadAttributeString('ResidentDecisionV2'),true);
+        $johannesZone=$this->readResidentZoneReceipt('johannes',$decisionNow);
+        $johannesGPS=$this->readJohannesGpsDeparture($tileWlan,$tileWork,$johannesZone,$decisionNow);
+        $decisionV2=JVResidentDecisionV2::evaluate(
+            $tileResident['report'],$tileWlan,$tileWork,[
+                'johannes'=>JVResidentDecisionV2::johannesZoneWithGps($johannesZone,$johannesGPS['receipt'],$decisionNow),
+                'carina'=>$this->readCarinaResidentZone($decisionNow)
+            ],is_array($decisionPrior)?$decisionPrior:[],$decisionNow,$departureHint
+        );
+        $decisionNext=json_encode($decisionV2['next'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        if(is_string($decisionNext)
+            &&$this->ReadAttributeString('ResidentDecisionV2')!==$decisionNext)
+            $this->WriteAttributeString('ResidentDecisionV2',$decisionNext);
+        $decisionV2['report']['johannesGps']=$johannesGPS['report'];
+        $tileData['residentDecisionV2']=$decisionV2['report'];
         // The existing ~HTMLBox variable now shows only the two compact
         // read-only resident rows; detailed evidence stays in TestReport.
         $compactResidentTile=JVResidentTileDashboard::compactState(
@@ -2707,6 +2871,7 @@ class JVPresenceIdentityShadow extends IPSModule
             'residentVisuState'=>$tileResident['report'],
             'residentTileEvidence'=>$tileData,
             'compactResidentTile'=>$compactResidentTile,
+            'residentDecisionV2'=>$decisionV2['report'],
             'carinaLastWifiEvent'=>$carinaWifiEvent,
             'householdAwayIndicator'=>$householdAway['report'],
             'residentDepartureInference'=>$departureHint,
@@ -2823,8 +2988,8 @@ class JVPresenceIdentityShadow extends IPSModule
                 ?$carinaGeo['state'].' ('.$carinaGeo['selectionStatus'].')'
                 :'AUS')
             .' | Bewohner-Kacheln: Johannes='
-            .$tileResident['report']['people']['johannes']['decision']
-            .', Carina='.$tileResident['report']['people']['carina']['decision']
+            .$compactResidentTile['people']['johannes']['status']
+            .', Carina='.$compactResidentTile['people']['carina']['status']
             .' | Firmen-WLAN Handys: '.$tileWork['workPhoneCount']
             .' | Anwesenheit erkannt: '.($presenceDetected['detected']?'JA':'NEIN')
             .' (NEIN = kein aktueller positiver Nachweis, NICHT leer)'
@@ -2846,16 +3011,8 @@ class JVPresenceIdentityShadow extends IPSModule
         // Explicit-only legacy diagnostics must not disagree visually with
         // the final auto+manual qualified resident phone source.
         $this->setResidentDisplayValues(
-            ($householdAway['report']['likelyAway']??false)===true
-                ?'ABWESEND (Indizien, nicht zertifiziert)'
-                :$tileResident['report']['people']['johannes']['display'],
-            ($householdAway['report']['likelyAway']??false)===true
-                ?'ABWESEND (Indizien, nicht zertifiziert)'
-                :(($carinaWifiEvent['status']??null)==='LAST_WIFI_EVENT_HOME'
-                    ?'ZUHAUSE (letzte iPhone-SSID, kein Heartbeat)'
-                    :(($carinaWifiEvent['status']??null)==='LAST_WIFI_EVENT_WORK'
-                        ?'FIRMA (letzte iPhone-SSID, kein Heartbeat)'
-                        :$tileResident['report']['people']['carina']['display']))
+            JVResidentDecisionV2::displayString($compactResidentTile['people']['johannes']),
+            JVResidentDecisionV2::displayString($compactResidentTile['people']['carina'])
         );
         $this->setPresenceDetected($presenceDetected['detected']);
         $this->setResidentTile($tileHTML);
@@ -3324,11 +3481,10 @@ class JVPresenceIdentityShadow extends IPSModule
             if(!is_string($status)||!isset($allowed[$status]))
                 $status='Unklar';
             // Never restore a prior positive from an expired/faulty epoch.
-            $reason=$status==='Unklar'
-                ?'Kein aktueller eindeutiger Nachweis'
-                :($status==='Zuhause'?'Heim-WLAN · Handy bestätigt'
-                    :($status==='In Firma'?'Firmen-WLAN · Handy bestätigt'
-                        :'Vermutet · Handy-Abreisehinweis'));
+            $reason=$fresh&&is_string($row['reason']??null)&&is_string($row['status']??null)&&isset($allowed[$row['status']])
+                ?$row['reason']:'Kein aktueller eindeutiger Nachweis';
+            // Even the native tile shows the exact canonical reason, not a
+            // hardcoded "WLAN confirmed" for a historical iPhone event.
             $out['people'][$person]=['status'=>$status,'reason'=>$reason];
         }
         return json_encode($out,JSON_UNESCAPED_UNICODE|
