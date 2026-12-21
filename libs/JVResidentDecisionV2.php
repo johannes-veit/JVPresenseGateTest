@@ -12,6 +12,10 @@ final class JVResidentDecisionV2
     private const WIFI_MAX_AGE = 300;
     private const OUT_STABLE = 120;
     private const HISTORY_LIMIT = 96;
+    private const CARINA_TOR_PAIR_MAX = 600;
+    private const CARINA_HOME_KEY = 'GEOFENCY:48903:45439:39169:45666';
+    private const CARINA_INNER_KEY = 'GEOFENCY:48903:45439:17214:45666';
+    private const CARINA_OUTER_KEY = 'GEOFENCY:48903:45439:59214:45666';
     private const PEOPLE = ['johannes'=>'Johannes','carina'=>'Carina'];
 
     private static function validTime(mixed $at, int $now): bool
@@ -35,6 +39,43 @@ final class JVResidentDecisionV2
             'at'=>$snapshot['changedAt'],'basis'=>'LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'];
     }
 
+    /**
+     * Independent phone departure, even as a passenger or on foot.
+     * Same known iPhone/device, two verified local Boolean changes.
+     * Existing actual HOME-zone OUT remains authoritative and unchanged.
+     * Neither a vehicle, a push nor a motor command is evidence here.
+     * A later IN in either outer zone ends a fallback OUT, not confirms HOME.
+     */
+    public static function carinaZoneWithTor(array $home,array $inner,array $outer,int $now): array
+    {
+        if(!self::validZone($home,'carina',$now)
+            ||($home['basis']??null)!=='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'
+            ||$home['key']!==self::CARINA_HOME_KEY
+            ||$home['inside']!==true) return $home;
+        if(!self::validZone($inner,'carina',$now)||!self::validZone($outer,'carina',$now)
+            ||($inner['basis']??null)!=='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'
+            ||($outer['basis']??null)!=='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'
+            ||$inner['key']!==self::CARINA_INNER_KEY||$outer['key']!==self::CARINA_OUTER_KEY)
+            return $home;
+        // The original, unchanged HOME indication may be stale. Require a
+        // new paired OUT newer than it, in the observed 450->550m order
+        // (same second permitted for batched delivery). No replay/history.
+        if($inner['inside']===false&&$outer['inside']===false
+            &&$inner['at']>$home['at']&&$outer['at']>=$inner['at']
+            &&$outer['at']-$inner['at']<=self::CARINA_TOR_PAIR_MAX) {
+            return ['verified'=>true,'key'=>$home['key'],'inside'=>false,'at'=>$outer['at'],
+                'basis'=>'LOCAL_CARINA_TOR_ZONE_PAIR_OUT'];
+        }
+        // Cancel only a fallback OUT on a new observed re-entry. Never turn
+        // a real HOME-zone OUT into IN just because the larger zone is IN.
+        $inAt=max($inner['inside']===true?$inner['at']:0,$outer['inside']===true?$outer['at']:0);
+        if($inAt>$home['at']) {
+            return ['verified'=>true,'key'=>$home['key'],'inside'=>true,'at'=>$inAt,
+                'basis'=>'LOCAL_CARINA_TOR_ZONE_IN'];
+        }
+        return $home;
+    }
+
     private static function validZone(array $row,string $person,int $now): bool
     {
         $prefix=$person==='johannes'?'EGI:':'GEOFENCY:';
@@ -43,7 +84,10 @@ final class JVResidentDecisionV2
             && str_starts_with($row['key'],$prefix)
             && preg_match('/^(EGI|GEOFENCY):(?:[1-9][0-9]*:){3}[1-9][0-9]*$/D',$row['key'])===1
             && is_bool($row['inside']??null) && self::validTime($row['at']??null,$now)
-            && ($row['basis']??null)==='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT';
+            && (($row['basis']??null)==='LOCAL_ZONE_BOOLEAN_CHANGED_RECEIPT'
+                || ($person==='carina'&&$row['key']===self::CARINA_HOME_KEY
+                    && (($row['basis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT'&&$row['inside']===false
+                        || ($row['basis']??null)==='LOCAL_CARINA_TOR_ZONE_IN'&&$row['inside']===true)));
     }
 
     public static function evaluate(array $visu,array $wlan,array $work,array $zones,
@@ -205,6 +249,7 @@ final class JVResidentDecisionV2
                 'zoneSourceVerified'=>$geoValid,'zoneReceiptFresh'=>$geoValid&&$now-$g['at']<=self::NEW_OUT_MAX_AGE,
                 'zoneReceiptAt'=>$geoValid?$g['at']:null,
                 'zoneInside'=>$geoValid?$g['inside']:null,'lastHomeMacAt'=>$macAt,
+                'zoneEvidenceBasis'=>$geoValid?$g['basis']:null,
                 'awayRetained'=>$status==='AWAY' && $now-$outAt>self::NEW_OUT_MAX_AGE,
                 // P03 is a house/work corridor, never a property-exit or person proof.
                 'anonymousP03Context'=>($departure['authority']??null)==='PHONE_DEPARTURE_CORRELATION_READ_ONLY'
@@ -261,6 +306,8 @@ final class JVResidentDecisionV2
             [$label,$style,$reason]=$labels[$status];
             if($status==='UNKNOWN'&&is_string($p['reason']??null)&&isset($unknownReasons[$p['reason']]))
                 $reason=$unknownReasons[$p['reason']];
+            if($status==='AWAY'&&($p['zoneEvidenceBasis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT')
+                $reason='Vermutet · 450/550-m-Zonen OUT + Heim-WLAN weg';
             if($status==='AWAY'&&($p['awayRetained']??false)===true)
                 $reason='Vermutet · letzter OUT, keine Rückkehr erkannt';
             $out['people'][$person]=['name'=>$name,'status'=>$label,'style'=>$style,

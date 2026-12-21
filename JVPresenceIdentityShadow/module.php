@@ -1838,6 +1838,45 @@ class JVPresenceIdentityShadow extends IPSModule
     }
 
     /**
+     * The additional 450/550m Geofency flags are fixed, previously inspected
+     * children of Carina's existing validated Geofency device. Read only.
+     */
+    private function readCarinaTorZoneReceipt(int $zone,string $name,int $now):array
+    {
+        try {
+            if(!in_array([$zone,$name],[[17214,'Tore 300m'],[59214,'Tore 500m']],true)
+                ||!IPS_VariableExists($zone)||IPS_GetName($zone)!==$name
+                ||(int)(IPS_GetObject($zone)['ParentID']??0)!==45439)return [];
+            $z=IPS_GetVariable($zone);
+            $inside=GetValue($zone);
+            $after=IPS_GetVariable($zone);
+            if(($z['VariableType']??null)!==0||($after['VariableType']??null)!==0
+                ||($z['VariableChanged']??null)!==($after['VariableChanged']??null)
+                ||($z['VariableUpdated']??null)!==($after['VariableUpdated']??null))return [];
+            return JVResidentDecisionV2::zoneReceipt([
+                'verified'=>true,'key'=>'GEOFENCY:48903:45439:'.$zone.':45666',
+                'inside'=>$inside,'changedAt'=>$z['VariableChanged']??null,
+                'updatedAt'=>$z['VariableUpdated']??null
+            ],$now);
+        }catch(Throwable $ignored){return [];}
+    }
+
+    private function readCarinaResidentZone(int $now):array
+    {
+        $home=$this->readResidentZoneReceipt('carina',$now);
+        if(($home['key']??null)!=='GEOFENCY:48903:45439:39169:45666'
+            ||($home['inside']??null)!==true)return $home;
+        $inner=$this->readCarinaTorZoneReceipt(17214,'Tore 300m',$now);
+        $outer=$this->readCarinaTorZoneReceipt(59214,'Tore 500m',$now);
+        // Reject inconsistent multi-variable snapshots; primary source remains
+        // available, and V2's watermark prevents old OUT resurrection.
+        if($inner!==$this->readCarinaTorZoneReceipt(17214,'Tore 300m',$now)
+            ||$outer!==$this->readCarinaTorZoneReceipt(59214,'Tore 500m',$now)
+            ||$home!==$this->readResidentZoneReceipt('carina',$now))return [];
+        return JVResidentDecisionV2::carinaZoneWithTor($home,$inner,$outer,$now);
+    }
+
+    /**
      * ONLY existing phone-specific CURRENT SSID string variables.
      * Do not mistake an AP/SSID nearby for a phone connected to that SSID,
      * or a Shelly device WifiSSID as either resident's handset.
@@ -2720,7 +2759,7 @@ class JVPresenceIdentityShadow extends IPSModule
         $decisionV2=JVResidentDecisionV2::evaluate(
             $tileResident['report'],$tileWlan,$tileWork,[
                 'johannes'=>$this->readResidentZoneReceipt('johannes',$decisionNow),
-                'carina'=>$this->readResidentZoneReceipt('carina',$decisionNow)
+                'carina'=>$this->readCarinaResidentZone($decisionNow)
             ],is_array($decisionPrior)?$decisionPrior:[],$decisionNow,$departureHint
         );
         $decisionNext=json_encode($decisionV2['next'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);

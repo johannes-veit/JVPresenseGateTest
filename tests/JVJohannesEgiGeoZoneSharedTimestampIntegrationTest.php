@@ -24,7 +24,7 @@ class IPSModule {
     public function RegisterTimer(string $n,int $time,string $code):void{}
 }
 function IPS_VariableExists(int $id):bool{
-    return in_array($id,[41869,28055,39169,45666],true);
+    return in_array($id,[41869,28055,39169,45666,17214,59214],true);
 }
 function IPS_GetInstance(int $id):array{
     if($id===48903)return ['ModuleInfo'=>[
@@ -163,4 +163,33 @@ egiShareAssert(($receiptReader->invoke($m,'johannes',$now)['verified']??false)==
 $GLOBALS['egiz_objects'][41869]=90000;
 egiShareAssert(($receiptReader->invoke($m,'johannes',$now)['verified']??false)===false,
     'reparented source cannot supply V2 evidence');
+// Actual module adapter: two additional same-device phone fences, no
+// foreign actions/configuration and no dependence on vehicle ownership.
+$GLOBALS['egiz_objects'] += [17214=>45439,59214=>45439];
+$GLOBALS['egiz_names'] += [17214=>'Tore 300m',59214=>'Tore 500m'];
+$GLOBALS['egiz_values'][39169]=true;
+$GLOBALS['egiz_values'][17214]=false;
+$GLOBALS['egiz_values'][59214]=false;
+$GLOBALS['egiz_variables'][39169]=['VariableType'=>0,'VariableChanged'=>$now-900,'VariableUpdated'=>$now-900];
+$GLOBALS['egiz_variables'][17214]=['VariableType'=>0,'VariableChanged'=>$now-250,'VariableUpdated'=>$now-250];
+$GLOBALS['egiz_variables'][59214]=['VariableType'=>0,'VariableChanged'=>$now-200,'VariableUpdated'=>$now-200];
+$extended=new ReflectionMethod(JVPresenceIdentityShadow::class,'readCarinaResidentZone');
+$pair=$extended->invoke($m,$now);
+egiShareAssert(($pair['basis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT'
+    &&$pair['inside']===false&&$pair['at']===$now-200,
+    'same validated iPhone device ordered pair accessed read-only');
+$GLOBALS['egiz_objects'][59214]=12345;
+$pair=$extended->invoke($m,$now);
+egiShareAssert(($pair['inside']??null)===true,'reparented outer fence cannot imply OUT');
+$GLOBALS['egiz_objects'][59214]=45439;
+$GLOBALS['egiz_names'][17214]='Wrong zone';
+$pair=$extended->invoke($m,$now);
+egiShareAssert(($pair['inside']??null)===true,'renamed inner fence cannot imply OUT');
+$GLOBALS['egiz_names'][17214]='Tore 300m';
+$GLOBALS['egiz_values'][59214]=true;
+$GLOBALS['egiz_variables'][59214]['VariableChanged']=$now-10;
+$GLOBALS['egiz_variables'][59214]['VariableUpdated']=$now-10;
+$pair=$extended->invoke($m,$now);
+egiShareAssert(($pair['basis']??null)==='LOCAL_CARINA_TOR_ZONE_IN'&&$pair['inside']===true,
+    'outer reentry cancels fallback OUT without positive HOME claim');
 echo "SHADOW EgiGeoZone and Geofency strict + separate V2 receipt adapters PASS\n";

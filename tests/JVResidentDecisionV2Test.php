@@ -135,4 +135,68 @@ v2assert(str_contains(JVResidentTileDashboard::renderCompact($data,$N),'Abwesend
 $data['residentDecisionV2']=null;
 v2assert(JVResidentTileDashboard::compactState($data,$N)['people']['carina']['status']==='Unklar',
     'malformed V2 report fails closed, no old iPhone HOME fallback');
-echo "Resident V2 scenario regressions PASS\n";
+// A passenger leaves in someone else's vehicle. Own-car Bluetooth is
+// deliberately absent from the inputs; two local phone-zone OUTs suffice
+// with verified lost HOME WLAN, even when HOME zone itself is stuck true.
+function v2Tor(int $id,bool $inside,int $at,int $now):array {
+    return JVResidentDecisionV2::zoneReceipt(['verified'=>true,
+        'key'=>'GEOFENCY:48903:45439:'.$id.':45666','inside'=>$inside,
+        'changedAt'=>$at,'updatedAt'=>$at],$now);
+}
+$P=$T+3600;
+$homeC=v2Zone('carina',true,$P-900,$P);
+$inner=v2Tor(17214,false,$P-90,$P);
+$outer=v2Tor(59214,false,$P-35,$P);
+$pair=JVResidentDecisionV2::carinaZoneWithTor($homeC,$inner,$outer,$P);
+v2assert($pair['inside']===false&&$pair['at']===$P-35
+    &&$pair['basis']==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT','450 then 550 departure independent of vehicle');
+$passMac=['carina'=>v2Mac('carina',false,$P-600,$P),
+    'johannes'=>v2Mac('johannes',true,$P-2,$P)];
+[$x,$prior,$v]=v2Run($passMac,[],['carina'=>$pair],[],$P);
+v2assert(v2Status($x,'carina')==='UNKNOWN','new pair must stabilize');
+[$x,$prior,$v]=v2Run($passMac,[],['carina'=>$pair],$prior,$P+180,$v);
+v2assert(v2Status($x,'carina')==='AWAY'&&$x['people']['carina']['zoneEvidenceBasis']==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT',
+    'passenger with lost WLAN now away without BT');
+$long=$P+6*3600+500;
+[$x,$prior,$v]=v2Run($passMac,[],['carina'=>$pair],$prior,$long,$v);
+v2assert(v2Status($x,'carina')==='AWAY'&&$x['people']['carina']['awayRetained'],'paired OUT retained over six hours');
+[$x]=v2Run($passMac,[],['carina'=>$pair],[],$long);
+v2assert(v2Status($x,'carina')==='UNKNOWN','old tor pair is not reactivated on new installation');
+$in=JVResidentDecisionV2::carinaZoneWithTor($homeC,$inner,v2Tor(59214,true,$long,$long),$long);
+[$x,$prior,$v]=v2Run($passMac,[],['carina'=>$in],$prior,$long,$v);
+v2assert(v2Status($x,'carina')==='UNKNOWN'&&$in['basis']==='LOCAL_CARINA_TOR_ZONE_IN','outer re-entry invalidates fallback OUT, not HOME');
+[$x]=v2Run($passMac,[],['carina'=>$pair],$prior,$long+10,$v);
+v2assert(v2Status($x,'carina')==='UNKNOWN','replayed fallback OUT stays revoked after IN');
+$wifireturn=$passMac;$wifireturn['carina']=v2Mac('carina',true,$long+1,$long+2);
+[$x]=v2Run($wifireturn,[],['carina'=>$in],$prior,$long+2,$v);
+v2assert(v2Status($x,'carina')==='HOME','genuine new HOME wifi confirms return');
+$simultaneous=JVResidentDecisionV2::carinaZoneWithTor($homeC,v2Tor(17214,false,$P-35,$P),$outer,$P);
+v2assert($simultaneous['inside']===false,'same-second batched exits accepted');
+foreach([
+    [v2Tor(17214,true,$P-90,$P),$outer],
+    [$inner,v2Tor(59214,true,$P-35,$P)],
+    [$inner,v2Tor(59214,false,$P-120,$P)],
+    [v2Tor(17214,false,$P-800,$P),$outer],
+    [$inner,v2Tor(12345,false,$P-35,$P)],
+    [[], $outer],
+    [v2Tor(17214,false,$P+99,$P),$outer]
+] as [$i,$o]) {
+    $z=JVResidentDecisionV2::carinaZoneWithTor($homeC,$i,$o,$P);
+    v2assert($z['inside']===true,'missing/conflicting/unordered/old/mismatched pair never proves OUT');
+}
+$primaryOUT=v2Zone('carina',false,$P-400,$P);
+v2assert(JVResidentDecisionV2::carinaZoneWithTor($primaryOUT,$inner,$outer,$P)===$primaryOUT,
+    'real primary HOME OUT preserved without changing its meaning');
+$newHome=v2Zone('carina',true,$P-5,$P);
+v2assert(JVResidentDecisionV2::carinaZoneWithTor($newHome,$inner,$outer,$P)===$newHome,
+    'newer HOME zone IN supersedes historical tor OUT');
+$conf=$passMac;$conf['carina']=v2Mac('carina',true,$P-10,$P);
+[$x]=v2Run($conf,[],['carina'=>$pair],[],$P);
+v2assert(v2Status($x,'carina')==='HOME','genuinely later confirmed WLAN supersedes fallback OUT');
+$conf['carina']=v2Mac('carina',true,$P-40,$P);
+[$x]=v2Run($conf,[],['carina'=>$pair],[],$P);
+v2assert(v2Status($x,'carina')==='UNKNOWN','recent pre-OUT WLAN conflicts with pair');
+[$x]=v2Run([],[],['carina'=>$pair],[],$P+180);
+v2assert(v2Status($x,'carina')==='UNKNOWN','paired zone OUT cannot substitute for missing verified WLAN source');
+
+echo "Resident V2 scenario and vehicle-independent passenger regressions PASS\n";
