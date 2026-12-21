@@ -1,3 +1,12 @@
+# v0.9.0 (Build 207) – Bewohnerstatus V2: unabhängige Anzeige, 21.12.2026
+
+- Neue V2-Entscheidung ausschließlich für die beiden bestehenden Bewohneranzeigen: abgelaufene WLAN-SSID ist kein aktuelles HOME/WORK. Geofence-OUT plus bestätigte WLAN-Verlustlage, ohne neuere Heim-/Firmenbeobachtung, erlaubt ein personenbezogenes **Handy-Abwesenheitsindiz**. Keine tatsächliche Personenzertifizierung.
+- HOME-Zonenänderung wird separat aus der echten Symcon-Metadatenzeit VariableChanged des verifizierten Boolean-Objekts gelesen. Der geräteweite Geofence-Zeitstempel aus anderen Zonen darf sie nicht überschreiben. Lokaler Empfangszeitpunkt, kein GPS-Fix; ursprüngliche strengere Geofence-/Sicherheitsauswertungen bleiben unverändert.
+- Pro Bewohner dauerhaft verankerter OUT mit Wasserzeichen der Geofence- und MAC-Quelle; ein neuerer WLAN-Kontakt, IN, Quellenwechsel, widersprüchlicher oder nicht lesbarer Zustand sperrt die alte Abwesenheitsanzeige. Kein neues OUT aus >6 h alten Quellen; bereits korrelierter OUT bleibt als Indiz erhalten solange die aktuelle Quellenlage ihn stützt. Kein TV- oder GUS-Zwang für diese Anzeige.
+- Native Kachel, HTML-Kachel, die zwei Statusstrings und der kopierbare Bericht verwenden eine gemeinsame V2-Entscheidung. Separates, begrenztes Journal (96 Status-/Grundwechsel) in einem neuen internen Attribut, keine zusätzlichen Variablen oder Timer, keine Rohdaten-/Archivänderung.
+- Unverändert: kombinierter PresenceDetected-Ausgang, Alarm-/Haus-leer-Sicherheitslogik, P03/P05/Kamera-/Tor-Konfiguration, WebHook-Token und alle bisherigen Beweisspeicher. Fahrzeug-GPS und P03-Kamera bleiben getrennte Kontextquellen; verbindliche Fahrzeug-OUT/IN-Anbindung erst nach Quellqualifikation.
+- Regressionstests für 18.12.-Fehlerbild (letzte iPhone-SSID, lokale Zone OUT trotz anderem Zeitstempel, WLAN-Verlust, Rückkehr, fehlende Quellen, Quellwechsel, Neustart, keine Sicherheitsfreigabe). Keine Behauptung, dass historische Rohdaten vorhanden sind.
+
 # v0.8.125 (Build 206) – Importierbarer Hilux-Flow ohne Token-Abtippen, 30.10.2026
 
 - Schiebetor-Visu-Bridge erlaubt zusaetzlich den bereits lokal in GPS-Empfaenger #25009 vorhandenen GPS-Schluessel (streng gegen vorhandenen SGT_TOKEN verglichen); kein manuelles Verteilen des neu erzeugten VISU-Tokens an Automate mehr erforderlich.

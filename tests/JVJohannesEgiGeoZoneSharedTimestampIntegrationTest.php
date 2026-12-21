@@ -140,4 +140,27 @@ egiShareAssert(($readCarina->invoke($m)['verified']??false)===false,
 
 egiShareAssert(count($m->registered)===7,
     'no new Symcon variables, events, timers or foreign writes');
-echo "SHADOW EgiGeoZone and Geofency shared-Timestamp adapter 12 scenarios PASS\n";
+// V2 display-only receipt retains the HOME flag's actual local change time.
+// A global timestamp from the outer zone cannot refresh or invalidate it.
+$receiptReader=new ReflectionMethod(JVPresenceIdentityShadow::class,'readResidentZoneReceipt');
+$now=1792701000;
+$GLOBALS['egiz_objects'][41869]=50000;
+$GLOBALS['egiz_names'][41869]='Zuhause';
+$GLOBALS['egiz_values'][41869]=false;
+$GLOBALS['egiz_variables'][41869]=['VariableType'=>0,'VariableChanged'=>$now-600,'VariableUpdated'=>$now-600];
+$GLOBALS['egiz_variables'][28055]=['VariableType'=>1,'VariableUpdated'=>$now-1];
+$GLOBALS['egiz_values'][28055]=$now-1;
+$local=$receiptReader->invoke($m,'johannes',$now);
+egiShareAssert(($local['verified']??false)===true&&$local['inside']===false
+    &&$local['at']===$now-600,
+    'V2 retains local HOME OUT specifically, never borrows app timestamp');
+$GLOBALS['egiz_variables'][41869]['VariableUpdated']=$now-2;
+$local=$receiptReader->invoke($m,'johannes',$now);
+egiShareAssert(($local['at']??null)===$now-600,'duplicate Boolean write never refreshes change timestamp');
+$GLOBALS['egiz_variables'][41869]['VariableChanged']=$now+500;
+egiShareAssert(($receiptReader->invoke($m,'johannes',$now)['verified']??false)===false,
+    'future/inconsistent local metadata rejected');
+$GLOBALS['egiz_objects'][41869]=90000;
+egiShareAssert(($receiptReader->invoke($m,'johannes',$now)['verified']??false)===false,
+    'reparented source cannot supply V2 evidence');
+echo "SHADOW EgiGeoZone and Geofency strict + separate V2 receipt adapters PASS\n";

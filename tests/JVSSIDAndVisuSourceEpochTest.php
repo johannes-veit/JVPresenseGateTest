@@ -167,7 +167,7 @@ boundPhoneCheck(str_contains($main,
 boundPhoneCheck(str_contains($main,
     '$this->setResidentDisplayValues(')
     &&str_contains($main,
-        '$tileResident' . "['report']['people']['johannes']['display']"),
+        "JVResidentDecisionV2::displayString(" . '$compactResidentTile' . "['people']['johannes'])"),
     'named resident variables use final tile view');
 boundPhoneCheck(str_contains($main,
     "' | Firmen-WLAN Handys: '." . '$tileWork' . "['workPhoneCount']"),

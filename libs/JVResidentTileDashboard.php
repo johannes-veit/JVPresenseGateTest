@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/JVResidentDecisionV2.php';
 
 /**
  * Compact native Symcon Tile Visualization HTML content.
@@ -250,6 +251,14 @@ final class JVResidentTileDashboard
      */
     public static function compactState(array $data,int $now):array
     {
+        // Production always supplies V2. Missing/malformed V2 payloads
+        // must never fall back to a falsely green legacy iPhone SSID.
+        if(array_key_exists('residentDecisionV2',$data)){
+            $v2=($data['schema']??null)===1
+                &&($data['authority']??null)==='CURRENT_STATUS_ONLY_SAFE_HTML_TILE'
+                &&is_array($data['residentDecisionV2'])?$data['residentDecisionV2']:[];
+            return JVResidentDecisionV2::compact($v2,$now);
+        }
         $trusted=($data['schema']??null)===1
             &&($data['authority']??null)==='CURRENT_STATUS_ONLY_SAFE_HTML_TILE';
         $result=[

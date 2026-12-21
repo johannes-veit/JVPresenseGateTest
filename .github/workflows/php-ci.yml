@@ -60,6 +60,8 @@ jobs:
         run: php -d auto_prepend_file=tests/MockSymconSemaphore.php tests/StandaloneWLANBoundaryTest.php
       - name: Smartphone evidence and Symcon lifecycle regression
         run: php -d auto_prepend_file=tests/MockSymconSemaphore.php tests/JVPhoneEvidenceTest.php
+      - name: Resident V2 display-only departure / return regressions
+        run: php tests/JVResidentDecisionV2Test.php
       - name: Shadow identity and presence invariant simulations
         run: php -d auto_prepend_file=tests/MockSymconSemaphore.php tests/JVIdentityHypothesisEngineTest.php
       - name: Replay completed P03 walk test and passive live-source observation
