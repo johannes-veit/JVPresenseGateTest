@@ -73,7 +73,8 @@ final class JVResidentEveningHandoff
             foreach(array_slice(is_array($v2['history']??null)?$v2['history']:[],-4) as $entry)
                 $add('V2 JOURNAL: '.self::code($entry['person']??'').' '
                     .self::date($entry['at']??null).' '.self::code($entry['status']??'')
-                    .' '.self::code($entry['reason']??''));
+                    .' '.self::code($entry['reason']??'').' | HOME-MAC '
+                    .self::date($entry['lastHomeMacAt']??null).' | Zone '.self::date($entry['zoneReceiptAt']??null));
         }
         $needs=[];
         foreach(['johannes'=>'Johannes','carina'=>'Carina'] as $person=>$label){
@@ -109,7 +110,8 @@ final class JVResidentEveningHandoff
                 $decision=self::code($v2['people'][$person]['reason']??'NO_CURRENT_EVIDENCE');
                 $add('V2 '.$label.' ZONENQUELLE: '
                     .self::yes(($v2['people'][$person]['zoneSourceVerified']??false)===true)
-                    .' | lokale Zonenänderung: '.self::date($v2['people'][$person]['zoneReceiptAt']??null));
+                    .' | lokale Zonenänderung: '.self::date($v2['people'][$person]['zoneReceiptAt']??null)
+                    .' | Ereignis <=6h: '.self::yes(($v2['people'][$person]['zoneReceiptFresh']??false)===true));
             }
             $wState=self::code($w['state']??'SOURCE_NOT_VERIFIED');
             $wBool=is_bool($w['wlanBoolean']??null)

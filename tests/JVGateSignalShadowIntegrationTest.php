@@ -1091,4 +1091,60 @@ checkGate(($offFirm['workWiFi']['enabled']??true)===false
     &&($offFirm['residentTileEvidence']['authority']??null)
         ==='CURRENT_STATUS_ONLY_SAFE_HTML_TILE',
     'old company SSID opt-out stays OFF while user requested AUTO tile safely reads a uniquely matched personal Carina source');
-echo "Gate Shadow integration / initialization 101->102, failure 201 recovery PASS\n";
+// V2 full module replay of the December failure: old iPhone HOME SSID,
+ // Carina's real HOME OUT, another zone's newer device Timestamp, valid
+ // independent Johannes home WiFi, NO P03 or TV requirement.
+$now=time();
+$GLOBALS['gateDevices'][19980]['value']=true;
+$GLOBALS['gateDevices'][26497]['value']=$now-2;
+$GLOBALS['gateDevices'][38430]['value']=false;
+$GLOBALS['gateDevices'][10760]['value']=$now-1200;
+$GLOBALS['gateDevices'][39169]['value']=false;
+$GLOBALS['gateDevices'][39169]['pairedParent']=45439;
+$GLOBALS['gateDevices'][39169]['changed']=$now-600;
+$GLOBALS['gateDevices'][39169]['updated']=$now-600;
+$GLOBALS['gateDevices'][45666]['value']=$now-20;
+$GLOBALS['gateDevices'][45666]['updated']=$now-20;
+$GLOBALS['gateDevices'][60501]['pairedParent']=200100;
+$GLOBALS['gateDevices'][60501]['value']='Veit-FilzenerWeg';
+$GLOBALS['gateDevices'][60501]['updated']=$now-2;
+$GLOBALS['gateDevices'][60502]['value']='Veit-FilzenerWeg';
+$GLOBALS['gateDevices'][60502]['updated']=$now-1200;
+$v2mod=new JVPresenceIdentityShadow();
+$v2mod->Create();
+$v2mod->setProp('Enabled',true);
+$v2mod->setProp('SensorSources','[]');
+$v2mod->setProp('P03InstanceID',0);
+$v2mod->setProp('EnableExistingWLANHints',true);
+$v2mod->setProp('EnableCarinaGeofencyHints',true);
+$v2mod->setProp('EnableWorkWiFiHints',true);
+$v2mod->setProp('JohannesSSIDVariableID',60501);
+$v2mod->setProp('JohannesSSIDParentID',200100);
+$v2mod->setProp('CarinaSSIDVariableID',60502);
+$v2mod->setProp('CarinaSSIDParentID',200101);
+$v2mod->Refresh();
+$v2report=json_decode((string)$v2mod->GetValue('EvidenceJSON'),true);
+$v2native=json_decode((string)end($v2mod->nativeTileUpdates),true);
+checkGate(($v2report['carinaGeofency']['selectionStatus']??null)==='OTHER_GEOFENCE_TIMESTAMP'
+    &&($v2report['residentDecisionV2']['people']['carina']['zoneReceiptAt']??null)===$now-600
+    &&($v2report['compactResidentTile']['people']['carina']['status']??null)==='Abwesend'
+    &&($v2native['people']['carina']['status']??null)==='Abwesend'
+    &&($v2native['people']['johannes']['status']??null)==='Zuhause'
+    &&$v2mod->GetValue('CarinaPresence')==='ABWESEND (Indizien, nicht zertifiziert)'
+    &&$v2mod->GetValue('JohannesPresence')==='ZUHAUSE (Handy-WLAN bestätigt)'
+    &&$v2mod->GetValue('PresenceDetected')===true
+    &&($v2report['residentDecisionV2']['mayArmAlarm']??true)===false,
+    'V2 production refresh: independent resident outputs and unchanged safety/context despite unrelated Geofence timestamp');
+checkGate(str_contains((string)$v2mod->GetValue('ResidentTile'),'Abwesend')
+    &&str_contains((string)$v2mod->GetValue('TestReport'),'PHONE_OUT_AND_HOME_WIFI_LOST')
+    &&str_contains((string)$v2mod->GetValue('TestReport'),'ABWESENHEIT-AKTIONEN / ALARMFREIGABE: NEIN'),
+    'HTML and handoff use same V2 decision without real-world action permission');
+$GLOBALS['gateDevices'][38430]['value']=true;
+$GLOBALS['gateDevices'][10760]['value']=time();
+$v2mod->Refresh();
+$v2return=json_decode((string)$v2mod->GetValue('EvidenceJSON'),true);
+checkGate($v2mod->GetValue('CarinaPresence')==='ZUHAUSE (Handy-WLAN bestätigt)'
+    &&($v2return['compactResidentTile']['people']['carina']['status']??null)==='Zuhause'
+    &&($v2return['residentDecisionV2']['people']['carina']['reason']??null)==='CURRENT_HOME_WIFI',
+    'V2 live integration: newer return MAC overrides missed Geofence IN and old SSID');
+echo "Gate Shadow integration / initialization + V2 independent resident replay PASS\n";

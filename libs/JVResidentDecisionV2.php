@@ -69,7 +69,12 @@ final class JVResidentDecisionV2
             if(is_array($h)&&is_string($h['person']??null)&&isset(self::PEOPLE[$h['person']])
                 && self::validTime($h['at']??null,$now)
                 && in_array($h['status']??null,['HOME','WORK','AWAY','UNKNOWN'],true)
-                && in_array($h['reason']??null,self::reasons(),true)) $next['history'][]=['person'=>$h['person'],'at'=>$h['at'],'status'=>$h['status'],'reason'=>$h['reason']];
+                && in_array($h['reason']??null,self::reasons(),true)) {
+                $entry=['person'=>$h['person'],'at'=>$h['at'],'status'=>$h['status'],'reason'=>$h['reason']];
+                foreach(['evidenceAt','zoneReceiptAt','lastHomeMacAt'] as $k)
+                    $entry[$k]=self::validTime($h[$k]??null,$now)?$h[$k]:null;
+                $next['history'][]=$entry;
+            }
         }
         foreach(self::PEOPLE as $person=>$name) {
             $p=$visuOK&&is_array($visu['people'][$person]??null)?$visu['people'][$person]:[];
@@ -178,22 +183,27 @@ final class JVResidentDecisionV2
                 && ($state['acceptedOutAt']===$outAt || $now-$outAt<=self::NEW_OUT_MAX_AGE)) {
                 $state['acceptedOutAt']=$outAt;$state['acceptedMacKey']=$w['sourceKey'];
                 $status='AWAY';$at=$outAt;$reason='PHONE_OUT_AND_HOME_WIFI_LOST';
+            } elseif($outAt!==null && $now-$outAt>self::NEW_OUT_MAX_AGE) {
+                $reason='STALE_ZONE_NO_CURRENT_WIFI';
             } elseif($outAt!==null) {
                 $reason=$macValid?'OUT_AWAITING_CORROBORATION':'OUT_WIFI_SOURCE_UNVERIFIED';
             } elseif(!$geoValid) {
                 $reason='ZONE_SOURCE_UNVERIFIED_NO_CURRENT_WIFI';
             } elseif($geoValid && $g['inside']===true) {
-                $reason='SHARED_ZONE_IN_NOT_HOME_PROOF';
+                $reason=$now-$g['at']>self::NEW_OUT_MAX_AGE
+                    ?'STALE_ZONE_NO_CURRENT_WIFI':'SHARED_ZONE_IN_NOT_HOME_PROOF';
             }
             $state['status']=$status;$state['reason']=$reason;
             $next['people'][$person]=$state;
             if(($old['status']??null)!==$status || ($old['reason']??null)!==$reason) {
-                $next['history'][]=['person'=>$person,'at'=>$now,'status'=>$status,'reason'=>$reason];
+                $next['history'][]=['person'=>$person,'at'=>$now,'status'=>$status,'reason'=>$reason,
+                    'evidenceAt'=>$at,'zoneReceiptAt'=>$geoValid?$g['at']:null,'lastHomeMacAt'=>$macAt];
             }
             $d=is_array($departure['people'][$person]??null)?$departure['people'][$person]:[];
             $report['people'][$person]=[
                 'name'=>$name,'status'=>$status,'reason'=>$reason,'at'=>$at,
-                'zoneSourceVerified'=>$geoValid,'zoneReceiptAt'=>$geoValid?$g['at']:null,
+                'zoneSourceVerified'=>$geoValid,'zoneReceiptFresh'=>$geoValid&&$now-$g['at']<=self::NEW_OUT_MAX_AGE,
+                'zoneReceiptAt'=>$geoValid?$g['at']:null,
                 'zoneInside'=>$geoValid?$g['inside']:null,'lastHomeMacAt'=>$macAt,
                 'awayRetained'=>$status==='AWAY' && $now-$outAt>self::NEW_OUT_MAX_AGE,
                 // P03 is a house/work corridor, never a property-exit or person proof.
@@ -213,7 +223,7 @@ final class JVResidentDecisionV2
             'CURRENT_HOME_WIFI','CURRENT_WORK_WIFI','OUT_SUPERSEDED_BY_WIFI',
             'PHONE_OUT_AND_HOME_WIFI_LOST','OUT_AWAITING_CORROBORATION',
             'OUT_WIFI_SOURCE_UNVERIFIED','ZONE_SOURCE_UNVERIFIED_NO_CURRENT_WIFI',
-            'SHARED_ZONE_IN_NOT_HOME_PROOF'];
+            'SHARED_ZONE_IN_NOT_HOME_PROOF','STALE_ZONE_NO_CURRENT_WIFI'];
     }
 
     /** One canonical compact representation for tile, strings and diagnostics. */
@@ -237,7 +247,8 @@ final class JVResidentDecisionV2
             'OUT_WIFI_SOURCE_UNVERIFIED'=>'Geofence OUT · WLAN-Quelle fehlt',
             'OUT_SUPERSEDED_BY_WIFI'=>'Geofence OUT durch späteres WLAN entkräftet',
             'ZONE_SOURCE_UNVERIFIED_NO_CURRENT_WIFI'=>'Kein aktuelles WLAN · Geofence-Quelle ungeklärt',
-            'SHARED_ZONE_IN_NOT_HOME_PROOF'=>'Im Haus-/Firmenbereich · Zuhause nicht belegt'];
+            'SHARED_ZONE_IN_NOT_HOME_PROOF'=>'Im Haus-/Firmenbereich · Zuhause nicht belegt',
+            'STALE_ZONE_NO_CURRENT_WIFI'=>'Geofence veraltet · kein aktuelles WLAN'];
         foreach(self::PEOPLE as $person=>$name) {
             $p=$valid&&is_array($report['people'][$person]??null)?$report['people'][$person]:[];
             $status=$p['status']??'UNKNOWN';
