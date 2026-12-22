@@ -1,3 +1,8 @@
+# v0.9.1 (Build 208) – Carina iOS Firmen-WLAN-Wechselmeldung, 22.12.2026
+
+- Korrigiert v0.9.0: iOS meldet WLAN-Wechsel statt periodischer Heartbeats. Persönliche Intern-Veit/Privat-Veit-Meldung bleibt als gekennzeichnete letzte Firmen-WLAN-Meldung für maximal 24 h in den Bewohneranzeigen gültig; eine jüngere OUT-, Heim-MAC-, andere oder leere SSID-Meldung bzw. Quellenwechsel sperrt die alte Meldung dauerhaft. Keine Wiederaktivierung durch spätere reine Geofence-IN-Meldung oder Replay.
+- Keine alte Zuhause-SSID-Haltefunktion, kein Privat-Veit-EXT als Firma, kein geänderter Johannes-Heartbeat. Live-WLAN-Evidenz, PresenceDetected, GPS-/Tor-/Alarm-/Kamera-/LCN-Logik unverändert. Neue Tests für Schichtdauer, Rückkehr, Widerspruch, Quellenwechsel, Replay und konsistente Anzeige.
+
 # v0.9.0 (Build 207) – Bewohnerstatus V2: unabhängige Anzeige, 21.12.2026
 
 - Neue V2-Entscheidung ausschließlich für die beiden bestehenden Bewohneranzeigen: abgelaufene WLAN-SSID ist kein aktuelles HOME/WORK. Geofence-OUT plus bestätigte WLAN-Verlustlage, ohne neuere Heim-/Firmenbeobachtung, erlaubt ein personenbezogenes **Handy-Abwesenheitsindiz**. Keine tatsächliche Personenzertifizierung.

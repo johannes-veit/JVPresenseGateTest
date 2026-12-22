@@ -10,6 +10,9 @@ final class JVResidentDecisionV2
 {
     private const NEW_OUT_MAX_AGE = 21600;
     private const WIFI_MAX_AGE = 300;
+    // iOS reports changes, not periodic heartbeats. One work shift may
+    // outlast the live WLAN window; never promote an old HOME event.
+    private const CARINA_WORK_EVENT_MAX_AGE = 86400;
     private const OUT_STABLE = 120;
     private const HISTORY_LIMIT = 96;
     private const CARINA_TOR_PAIR_MAX = 600;
@@ -277,6 +280,53 @@ final class JVResidentDecisionV2
                 $state['revokedOutAt']=$state['zoneAt'];
                 $state['acceptedOutAt']=null;$state['acceptedMacKey']=null;
             }
+            // Carina's personal iOS shortcut reports SSID changes, not
+            // heartbeats. A last WORK event can remain a labelled display
+            // indication through a shift, but must never reappear after
+            // any later real OUT, HOME contact, disconnect or other SSID.
+            $carinaWorkAt=null;
+            if($person==='carina'){
+                $blocked=is_int($old['carinaWorkBlockedThrough']??null)
+                    &&$old['carinaWorkBlockedThrough']>0?$old['carinaWorkBlockedThrough']:0;
+                // Migrate an existing V2 OUT watermark, including recent
+                // historical decisions, rather than resurrect stale WORK
+                // just because the phone later entered the broad area.
+                if(($old['zoneInside']??null)===false&&is_int($old['zoneAt']??null))
+                    $blocked=max($blocked,$old['zoneAt']);
+                if($state['zoneInside']===false&&is_int($state['zoneAt']))$blocked=max($blocked,$state['zoneAt']);
+                foreach($next['history'] as $entry)
+                    if($entry['person']==='carina'&&$entry['status']==='AWAY'
+                        &&is_int($entry['zoneReceiptAt']??null))
+                        $blocked=max($blocked,$entry['zoneReceiptAt']);
+                if($macValid)$blocked=max($blocked,$macAt);
+                if($lastKnown!==null&&($p['lastKnownDeviceZone']??null)==='HOME')
+                    $blocked=max($blocked,$lastKnown);
+                $oldSSIDKey=is_string($old['carinaWorkSSIDKey']??null)
+                    &&preg_match('/^SSID:[1-9][0-9]*$/D',$old['carinaWorkSSIDKey'])===1
+                    ?$old['carinaWorkSSIDKey']:null;
+                $oldSSIDAt=is_int($old['carinaWorkSSIDAt']??null)
+                    &&$old['carinaWorkSSIDAt']>0?$old['carinaWorkSSIDAt']:0;
+                $state['carinaWorkSSIDKey']=$oldSSIDKey;
+                $state['carinaWorkSSIDAt']=$oldSSIDAt;
+                $eventVerified=$ssidValid
+                    &&($s['reportedSSIDKind']??null)==='NONEMPTY_OBSERVED'
+                    &&($s['lastWifiChangeZone']??null)==='WORK'
+                    &&($s['lastWifiChangeAt']??null)===$s['sourceUpdatedAt'];
+                if($ssidValid){
+                    $eventAt=$s['sourceUpdatedAt'];
+                    if($oldSSIDKey!==null&&$oldSSIDKey!==$s['sourceKey'])
+                        $blocked=max($blocked,$now); // no old value from a re-bound source
+                    if($ssidZone!=='WORK')$blocked=max($blocked,$eventAt);
+                    if($eventAt>=$oldSSIDAt){
+                        $state['carinaWorkSSIDKey']=$s['sourceKey'];
+                        $state['carinaWorkSSIDAt']=$eventAt;
+                    }
+                    if($eventVerified&&$eventAt>=$oldSSIDAt&&$eventAt>$blocked
+                        &&$now-$eventAt<=self::CARINA_WORK_EVENT_MAX_AGE)
+                        $carinaWorkAt=$eventAt;
+                }
+                $state['carinaWorkBlockedThrough']=$blocked;
+            }
             $status='UNKNOWN';$reason='NO_CURRENT_EVIDENCE';$at=null;
             if(!$visuOK || $now<=0) {
                 $reason='NO_CURRENT_EVIDENCE';
@@ -288,6 +338,8 @@ final class JVResidentDecisionV2
             } elseif($current!==null) {
                 $status=$current;$at=$currentAt;
                 $reason=$current==='HOME'?'CURRENT_HOME_WIFI':'CURRENT_WORK_WIFI';
+            } elseif($carinaWorkAt!==null) {
+                $status='WORK';$at=$carinaWorkAt;$reason='CARINA_WORK_WIFI_EVENT';
             } elseif($outAt!==null && $state['revokedOutAt']===$outAt) {
                 $reason='OUT_SUPERSEDED_BY_WIFI';
             } elseif($outAt!==null && $macValid && $w['wlanBoolean']===false
@@ -342,7 +394,7 @@ final class JVResidentDecisionV2
     private static function reasons(): array
     {
         return ['NO_CURRENT_EVIDENCE','WIFI_CONFLICT','OUT_CONFLICT_WITH_RECENT_WIFI',
-            'CURRENT_HOME_WIFI','CURRENT_WORK_WIFI','OUT_SUPERSEDED_BY_WIFI',
+            'CURRENT_HOME_WIFI','CURRENT_WORK_WIFI','CARINA_WORK_WIFI_EVENT','OUT_SUPERSEDED_BY_WIFI',
             'PHONE_OUT_AND_HOME_WIFI_LOST','OUT_AWAITING_CORROBORATION',
             'OUT_WIFI_SOURCE_UNVERIFIED','ZONE_SOURCE_UNVERIFIED_NO_CURRENT_WIFI',
             'SHARED_ZONE_IN_NOT_HOME_PROOF','STALE_ZONE_NO_CURRENT_WIFI'];
@@ -376,11 +428,14 @@ final class JVResidentDecisionV2
             $status=$p['status']??'UNKNOWN';
             if(!is_string($status)||!isset($labels[$status])) $status='UNKNOWN';
             $at=$p['at']??null;
+            $eventWork=$person==='carina'&&$status==='WORK'
+                &&($p['reason']??null)==='CARINA_WORK_WIFI_EVENT';
             if($status!=='UNKNOWN'&&(!self::validTime($at,$now)
-                || (in_array($status,['HOME','WORK'],true)&&$now-$at>self::WIFI_MAX_AGE)
+                || (in_array($status,['HOME','WORK'],true)&&$now-$at>($eventWork?self::CARINA_WORK_EVENT_MAX_AGE:self::WIFI_MAX_AGE))
                 || ($status==='AWAY'&&($p['reason']??null)!=='PHONE_OUT_AND_HOME_WIFI_LOST')))
                 $status='UNKNOWN';
             [$label,$style,$reason]=$labels[$status];
+            if($status==='WORK'&&$eventWork)$reason='Firmen-WLAN · letzte iPhone-Wechselmeldung';
             if($status==='UNKNOWN'&&is_string($p['reason']??null)&&isset($unknownReasons[$p['reason']]))
                 $reason=$unknownReasons[$p['reason']];
             if($status==='AWAY'&&($p['zoneEvidenceBasis']??null)==='LOCAL_CARINA_TOR_ZONE_PAIR_OUT')
@@ -393,7 +448,7 @@ final class JVResidentDecisionV2
                 $reason='Vermutet · Torzone betreten, Heimkehr noch nicht bestätigt';
             $out['people'][$person]=['name'=>$name,'status'=>$label,'style'=>$style,
                 'reason'=>$reason,'at'=>$status==='UNKNOWN'?null:$at,
-                'eventOnlyLastWifiNotCurrentProof'=>false,
+                'eventOnlyLastWifiNotCurrentProof'=>$status==='WORK'&&$eventWork,
                 'humanPresenceOrAbsenceCertified'=>false,'safeForAlarmActions'=>false];
         }
         return $out;
@@ -403,7 +458,8 @@ final class JVResidentDecisionV2
     {
         return match($p['status']??'Unklar'){
             'Zuhause'=>'ZUHAUSE (Handy-WLAN bestätigt)',
-            'In Firma'=>'FIRMA (Handy-WLAN bestätigt)',
+            'In Firma'=>($p['eventOnlyLastWifiNotCurrentProof']??false)===true
+                ?'FIRMA (letzte iPhone-WLAN-Meldung)':'FIRMA (Handy-WLAN bestätigt)',
             'Abwesend'=>'ABWESEND (Indizien, nicht zertifiziert)',
             default=>'NICHT BESTÄTIGT'
         };
